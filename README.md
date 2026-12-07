@@ -391,3 +391,5 @@ End-to-end process and steps used to create and run this project
             UPDATE accounts SET balance - 10 WHERE id = 2 RETURNING *;
             ROLLBACK;
         Avoid deadlock by making sure that our application always acquire locks in a consistent order. Change the code so that it always updates the account with smaller ID first.
+
+        Refer commit : Avoid Deadlock in DB transaction
