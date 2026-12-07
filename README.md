@@ -1,1 +1,305 @@
 # simple-bank
+
+End-to-end process and steps used to create and run this project
+
+## Working with Database (Postgres + SQLC)
+
+### Design DB Schema & Generate SQL code with dbdiagram.io
+    Visit dbdiagram.io to design the table and download it as postgresql file
+    Basics to know:
+        Type BigSerial - Auto increment number (integers 8byte/64bit)
+        [pk] - primary key
+        bigint - integer
+        [ref : > A.id] - referencing to the table A
+### Setup Development environment
+    WSL2, Go, VsCode, Docker, Make, SQLC
+    Follow the internet for Linux setup for each
+### Use Docker + Postgres + TablePlus to create DB schema
+    Docker commands:
+        1. docker ps - List all running containers
+        2. docker ps -a - List all containers
+        3. docker images - List all available images (hub.docker.com)
+        4. docker pull postgres:12-alpine
+        5. docker run --name some-postgres -p 5432:5432 -e POSTGRES_USERNAME=root POSTGRES_PASSWORD=mypassword -d postgres
+            some-postgres = name of the container
+            -e = set env variable
+            -d = detach mode, run the container in the background
+            postgres = Image name
+            -p = port
+        6. docker exec -it postgres12 psql -U root
+            docker exec = allows us to run a specific command inside a running container
+            -it = tell docker to run the command as an interactive TTV session
+            postgres12 = container name
+            psql = access postgres console
+            -U root = to connect with root user
+        7. docker exec -it postgres12 /bin/sh - access to all linux commands form ubuntu
+        8. docker logs postgres12 - view container logs
+        9. docker start postgres12 - Start the container
+        10. docker stop postgres12 - Stops the container
+        11. docker rm postgres12 - Removes the container
+         
+    
+    Container - One instance of the application contained in the image, which is started by the docker run command. We can start multiple container from one single image.
+
+    Port Mapping - A docker container is run in a separate virtual network, which is different from host network we are on. 
+
+    TablePlus - GUI tool that can talk to many different kind of database engines
+                Connect using the postgres name and default port 5432 and the username
+
+### Databse Migration
+
+    The process of managing changes to database schema over time. For example, when we need to add a new table, modify a column, add and index, or change a constraint, we use migration scripts to apply those changes. We generally maintain both UP and DOWN migrations, where UP applies the changes and DOWN rolls them back if needed.
+
+    Tools like Golang Migrate help us version-control these changes and ensure database schema consistency across development, testing, and production environments.
+
+    For Golang - golang-migrate library
+
+    Steps to do migration:
+        1. Visit github.com/golang-migrate and use the CLI commands to install golang migrate
+        2. In the project, create a new folder - mkdir /db/migration
+        3. Create first migration file inside it
+            Command:
+            migrate create -ext sql -dir db/migration -seq init_schema
+
+            -ext = extention
+            -seq = sequential version number of the migration files
+            init_schema = migration file name
+        4. This generated the following files,
+            /000001_init_schema.down.sql
+            /000001_init_schema.up.sql
+
+            up script = makes forward changes to the schema
+            down script = revert the changes made by up script
+
+            When we run migrate up command - The up script files inside "db/migration" folder will be run sequentially by the order of their prefix version
+            When we run migrate down command - The down script files inside "db/migrate" folder will be run sequentially by the reverse order of their prefix version
+        5. Paste the postgres query we created from dbdiagram.io in the 000001_init_schema.up.sql script
+        6. Write drop table queries for the tables created in the up script 
+            For example:
+            DROP TABLE IF EXISTS "entries"; 
+        7. Run Migrate Up command. Once the migration is successfull, we should see new table called schema_migration in TablePlus containing columns version which tells us latest migration version and dirty which tells us if the last migration is failed or not.If it fails we must manually fix the issues before running any other migration.
+    
+    Commands:
+        1. To interact with postgres server directly
+            docker exec -it postgres12 /bin/sh - As we are using postgres alpine image, we don't have /bin/bash shell(Ubuntu) so use this to give access to all linux commands
+        2. From inside the shell
+            createdb --username=root --owner=root simple_bank
+            Creates database
+        3. To access it's console,
+            psql simple_bank
+        4. To delete the database
+            dropdb simple_bank
+        5. To run this from outside of the container and access the console without shell,
+            docker exec -it postgres12 createdb --username=root --owner=root simple_bank
+            docker exec -it postgres12 psql -U root simple_bank
+        6. createdb
+            docker exec -it postgres12 createdb --username=root --owner=root simple_bank
+        7. dropdb
+            docker exec -it postgres12 dropdb simple_bank
+        8. Migrate Up
+            migrate -path db/migration -database "postgresql://root:secret@localhost:5432/simple_bank?sslmode=disable" -verbose up
+
+            root = username
+            secret = password
+            sslmode = as our postgres doesn't enable ssl by default, set it to disable
+        9. Migrate down
+            migrate -path db/migration -database "postgresql://root:secret@localhost:5432/simple_bank?sslmode=disable" -verbose down
+
+### Generate CRUD Golang code from SQL | Compare db/sql, gorm, .sqlx & sqlc
+
+    What is CRUD?
+        C - Create
+            Insert new record into the database
+        R - Read 
+            Select or search for records in the database
+        U - Update
+            Change some fields of the record in the database
+        D - Delete
+            Remove records from the database
+    
+    Ways to implement CRUD operations in Golang:
+        1. database/sql - low-level standard library
+            Import and use it's functions to do CRUD operations
+            For example,
+                var db *sql.DB
+                db.QueryRowContext(ctx, "SELECT username, created_at FROM users WHERE id=?", id).Scan(&username, &created)
+            This method is very fast & straightforward
+            But requires, manual mapping of SQL fields to variables
+            Easy to make mistakes and not caught until runtime
+        2. GORM - high-level object-relational-mapping library for golang
+            CRUD functions are already implemented, so very short production code, as we only need to declare the models and call the functions that GORM provided. 
+            Downside: We must learn to write queries using GORM's function and learn how to declare association tags to make gorm understand the relationships between tables so that it can generate correct SQL query. 
+            Runs slowly on high traffic.
+        3. SQLX - Library
+            Quite fast and easy to use.
+            Fields mapping via query text & struct tags.
+            It provides some functions like Select() or StructScan(), which will automatically scan the result into the struct fields. 
+            Failures won't occur until runtime.
+        4. SQLC (What we used) 
+            Very fast and easy to use
+            We just need to write the SQL queries and the golang CRUD codes will be automatically generated for us. 
+            We simply pass the db schema and SQL query to sqlc. Each query have one comment on top of it to tell sqlc to generate the correct function signature. Then sqlc will generate idiomatic Golang code, which uses standard database/sql library. 
+            Because sqlc parses the query to generate this code, any error will be before code generation. 
+            Downside: Only supports Postgres. MySQL is experimental.
+
+    Steps to use SQLC:
+        1. Visit sqlc.dev. Check it's documentation for installation. Usually go get github.com/sqlc(sqlc github link)
+        2. Run Commands:
+            sqlc version = checks sqlc version
+            sqlc init = Create an empty sqlc.yaml settings file 
+        3. Go to sqlc github and select the branch with the version you've downloaded and search for settings. Copy the settings config given there and paste in the sqlc.yaml file.
+                version: "2"
+
+                sql:
+                - engine: "postgresql" ---> db engine to use
+                    queries: "./db/query/" --> tell sqlc where look for query files
+                    schema: "./db/migration/" --> tell sqlc where look for migration files
+                    gen:
+                    go:
+                        package: "db"
+                        out: "./db/sqlc"
+                        sql_package: "database/sql"
+                        emit_json_tags: true  ---> Add json tags to generated structs
+                        emit_prepared_queries: false ---> generate code with prepared statements
+                        emit_interface: false --> Generate querier interface for the generated package
+                        emit_exact_table_names: false
+            4. Create account.sql inside /query folder. In sqlc github search for getting started and use simple queries listed there.
+            5. Notice the commands on top of each queries. These comments will instruct SQLC how to generate the Golang function signature for this query.
+            For example,
+                -- name: CreateAccount :one
+                    Name of the function is CreateAccount and it should return 1 single account object
+            6. In terminal, run make sqlc. You should 3 newly generated files inside the ./db/sqlc folder. 
+                models.go - Struct definition of 3 models, Account, Entry and Transfer.
+                db.go - Contains DBTX interface, defining 4 common methods that both sql.DB and sql.Tx object has. This allows us to freely use either a db or a transaction execute a query.
+                account.sql.go - We should see, the create account SQL query. CreateAccountParams struct which contains all columns we want to set(Owner, Balance, Currency). CreateAccount function returned as a method of the Query object which take context and CreateAccountParams as input and returns Account model object and error as output. We call QueryRowContext(Belongs to DBTX interface in db.go) to execute the create account SQL query.
+            7. Initialize the modules with go mod init and go mod tidy.
+            8. Never modify the contents in the generated files. Create new files if you want to add more code to the db package.
+            9. More query sqlc comments for reference. 
+                -- name: GetAccount :one
+                -- name: ListAccounts :many
+                    SELECT * FROM accounts
+                    ORDER BY id
+                    LIMIT $1 OFFSET $2;
+                    We should not select all of them at once, so we do pagination. 
+                    LIMIT - set the number of rows we want to get
+                    OFFSET - tell postgres to skip these many rows before starting to return the results.
+                -- name: UpdateAccount :one
+                -- name: DeleteAccount :exec
+                exec - doesn't return any data, just updates one row in the database
+
+### Write Unit Tests for database CRUD with random data in Golang 
+
+    1. CreateAccount - create a new test file named account_test.go inside the sqlc folder.
+            Define function TestCreateAccount(t *testing.T)
+    2. The CreateAccount function is defined as a method of Queries object and it requires a database connection to talk to the database. So in order to run the test setup the connection and the Queries object first in main_test.go. To create the new connection to the database, we use sql.Open() function and pass in the db driver(postgres) and db source(copy database link from the migrate command in mkae file) string. This function returns a connection object and an error. If error is nil, use the connection to create the new testQueries object testQueries = New(testDB)
+            os.Exit(m.Run())
+            m.Run - Start running the unit tests, this will return the exit code which tells us if the tests pass or fail. 
+            os.Exit - We should report the return back to the test running via os.Exit
+    3. If we run this test we will get an error "unknown driver "postgres"", because the database/sql package just provides a generic interface around SQL database. It needs to be used in conjunction with a database driver in order to talk to a specific database engine. 
+    4. Search for golang lib pq in the web and go get github.com/lib/pq. Import this package in main_test.go with a underscore in front as it is not used in the code formatter  will remove it automatically.
+    5. Now in the TestCreateAccount, declare new arguements. Then call account, err = testQueries.CreateAccount(context.Background(), arg)
+    6. To check the test results, use testify package. go get github.com/stretchr/testify.
+    7. Import the require package from testify. Call,
+         require.NoError(t, err)
+         require.NotEmpty(t, account)
+         require.Equal()
+         require.NotZero()
+    8. Run the test to see if it passes. If it is passed, check in the TablePlus if the record has been created in the account table.
+    9. For a better way to generate test data, create util package and add random.go. Generate random input automaticaly and import them to use in the test data. Check util package for details.
+    10. To run tests as a whole check the added command in the make file for test.
+            go test -v -cover ./...
+    Follow these steps for other test functions too.
+
+### A clean way to implement database transcation in Golang
+    What is a db trasaction?
+        A single unit of work. Often made up of multiple db operations.
+        Example: Transfer $10 from Account 1 to Account 2
+            5 operations,
+                Create a transfer record with amount = 10
+                Create an account entry with account 1 with amount = -10
+                Create an account entry with account 2 with amount = +10
+                Subtract 10 from the balance of account 1
+                Add 10 to the balance of account 2
+    Why do we need to use db transaction?
+        To provide a reliable and consistent unit of work, even in case of system failure.
+        To provide isolation between programs that access the database concurrently
+        Inorder to acheive this, a db transaction must satisfy ACID properties.
+    ACID properties:
+        Atomicity(A) - Either all operations complete successfully or the transaction fails and the db is unchanged. 
+        Consistency(C) - The db state must be valid after the transaction. All constraints must be satisfied.
+        Isolation(I) - Concurrent transactions must not affect each other.
+        Durability(D) - Data written by a successful transaction must be recorded in persistent storage.
+    
+    How to run SQL TX?
+        BEGIN;  // Start a transaction with BEGIN statement
+        ...     // Write a series of normal SQL queries(or operations)
+        COMMIT; // If all of them are successful, we COMMIT the transaction to make it permanent.
+        ROLLBACK; // If any query fails
+
+    Implementation in the code:
+        1. Create store.go in sqlc. Declare store stuct with provides all functions to execute db queries and transactions. 
+            type Store struct{
+                *Queries  //composition - All individual query functions will be available to store
+                db *sql.DB // required to create new db transaction
+            }
+            - Each query only do 1 operation on 1 specific table, so Queries struct doesn't support trasaction. To extend it's functionality by embedding inside the Store struct. This is called composition and it's the preferred way instead of inheritance. 
+            Create NewStore which creates a new store.
+        2. Create a method execTx of the object Store. The idea is takes ctx and a callback function as input. This will start a new db transaction. Create a new Queries object with that transaction, and call the callback function with the created Queries, and finally commit or rollback the transaction. Refer: store.go
+        3. BEGIN - First to start a new transaction we call store.db.BeginTx(ctx, &sql.TxOptions{})
+            TxOptions{} - Optional. Allows us to set a custom Isolation Level of the transaction. If we don't set it explicitly, then the default isolation level of the database server will be used, which is read committed in case of Postgres.
+        4. ROLLBACK - Create new transaction q := New(tx)
+            err = fn(q) If error not nil then rollback the transaction. tx.Rollback()
+        5. COMMIT - If all operations are successfull, commit the transaction.
+            return tx.Commit()
+        6. Implement TransferTx function. Refer: store.go
+        7. Implement unit tests. Refer: stores_test.go
+
+### DB transaction lock & How to handle deadlock in Golang
+    TDD - Test Driven Development Approach
+            We write tests first and make our current code break, then we gradually improve the code untill the tests pass. 
+
+    1. Implement check account's balance unit test cases in stores_test.go 
+    2. Goto stores.go to implement Update account's balance.
+        Easy & Intuitive way to change an account's balance:
+            Get that account from the database.
+            Add or subtract money from it's balance.
+            Update it back to the database.
+            However, this is often done incorrectly without a proper locking mechanism.
+            Look at the GetAccount query,
+                SELECT * FROM accounts
+                WHERE id = $1 LIMIT 1;
+            This is a normal select statement. It doesn't block other transactions from reading the same Account record.
+            To demonstrate,
+                Run 2 parallel transactions in two consoles,
+                    Tab 1:
+                        docker exec -it postgres12 psql -U root -d simple_bank
+                        BEGIN;
+                        SELECT * FROM accounts WHERE id = 1; 
+                        ROLLBACK;
+                    Tab 2: 
+                        docker exec -it postgres12 psql -U root -d simple_bank
+                        BEGIN;
+                        SELECT * FROM accounts WHERE id = 1; 
+                        ROLLBACK;
+                    Both gets the result, that is not what we want, as a transaction is in progress in tab 1
+                    To fix it,
+                    Tab 1:
+                        BEGIN;
+                        SELECT * FROM accounts WHERE id = 1 FOR UPDATE;
+                        UPDATE accounts SET balance = 500 WHERE id = 1;
+                        COMMIT;
+                    Tab 2:
+                        BEGIN;
+                        SELECT * FROM accounts WHERE id = 1 FOR UPDATE;
+                    We won't get result in tab 2 until the transaction is committed in tab 1
+            Add new query for accounts,
+                -- name: GetAccountForUpdate :one
+                SELECT * FROM accounts
+                WHERE id = $1 LIMIT 1
+                FOR UPDATE;
+            Open terminal and run make sqlc
+
+
+
+
+
