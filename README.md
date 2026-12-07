@@ -298,8 +298,43 @@ End-to-end process and steps used to create and run this project
                 WHERE id = $1 LIMIT 1
                 FOR UPDATE;
             Open terminal and run make sqlc
+            Update getaccount to getaccountforupdate in stores.go
+            If we run the tests now, we will see a deadlock error. 
+            To demonstrate deadlock,
+                Tab 2:
+                    docker exec -it postgres12 psql -U root -d simple_bank
+                    BEGIN;
+                    INSERT INTO transfers (from_account_id, to_account_id, amount) VALUES (1, 2, 10) RETURNING *;
+                    INSERT INTO entries (account_id, amount) VALUES (1, -10) RETURNING *;
+                Tab 1:
+                    docker exec -it postgres12 psql -U root -d simple_bank
+                    BEGIN;
+                    INSERT INTO transfers (from_account_id, to_account_id, amount) VALUES (1, 2, 10) RETURNING *;
+                    INSERT INTO entries (account_id, amount) VALUES (2, 10) RETURNING *;
+                    SELECT *  FROM accounts WHERE id = 1 FOR UPDATE;
 
-
-
+                    This query will be blocked. It is waiting for the transaction 2 to commit or rollback before continuing, which is strange as the select is from accounts table and not the transfers or entries tables. 
+            To Debug,
+                Browse postgres lock(https://wiki.postgresql.org/wiki/Lock_Monitoring)
+                Сombination of blocked and blocking activity and run it in TablePlus
+                Allows us to look for blocked queries and what is blocking them.
+                Here's an alternate view of that same data that includes an idea how old the state is -- query here allows us to look for all locks in the database
+                Reason: The only connection between accounts and transfer is the foreign key constraint. The from_account_id and to_account_id of transfer table are referencing the id column of the accounts table. So any update on the account ID will affect this foreign key constraint. That's why when we select an account for update, it needs to acquire a lock to prevent conflicts and ensure the consistency of the data.
+            To fix,
+                If we look at the UpdateAccount table, it only changes the account balance. AccountID will never be changes as it is the primary key. So if we tell postgres that we're updating only account balance not accountID, then postgres will not need to acquire transactional lock.
+                For that,
+                    -- name: GetAccountForUpdate :one
+                    SELECT * FROM accounts
+                    WHERE id = $1 LIMIT 1
+                    FOR NO KEY UPDATE;
+                run make sqlc and the deadlock will be fixed.
+    To keep the transaction logic simple,
+        Add a new query in accounts,
+            -- name: AddAccountBalance :one
+                UPDATE accounts
+                SET balance = balance + sqlc.arg(amount) //renaming the type to amount
+                WHERE id = sqlc.arg(id) //renaming the type to id
+                RETURNING *;
+        Remove the GetAccountForUpdate for both account1 and account2 and update the UpdateAccount to AddAccountBalance. 
 
 
