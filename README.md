@@ -335,6 +335,59 @@ End-to-end process and steps used to create and run this project
                 SET balance = balance + sqlc.arg(amount) //renaming the type to amount
                 WHERE id = sqlc.arg(id) //renaming the type to id
                 RETURNING *;
-        Remove the GetAccountForUpdate for both account1 and account2 and update the UpdateAccount to AddAccountBalance. 
+        Remove the GetAccountForUpdate for both account1 and account2 and update the UpdateAccount to AddAccountBalance. Check the commit -m "Fix deadlock & enhance transaction functions"
 
 
+
+### How to avoid deadlock in DB transactions?
+    Locking & handling deadlock - Order matters!
+    Apart from the previous deadlock scenario, it can also happen in multiple stages. 
+    For example, in the TransferTx method, there's a potential deadlock scenario where we are updating the balance of the from account and the to account and we know that they both require an exclusive lock to perform the operation. 
+    If there are 2 concurrent transaction involving the same pair of accounts, there might be a potential deadlock. 
+    The transactions in the existing test cases is only from account 1 to account 2. If we have concurrent transactions from account 1 to account 2 and as well as account 2 to account 1, there'll be a deadlock.
+
+    To illustrate,
+        Txt 1: transfer $10 from account 1 to account 2
+        BEGIN;
+        UPDATE accounts SET balance - 10 WHERE id = 1 RETURNING *;
+        UPDATE accounts SET balance + 10 WHERE id = 2 RETURNING *;
+        ROLLBACK;
+        Txt 2: transfer $10 from account 2 to account 1
+        BEGIN;
+        UPDATE accounts SET balance - 10 WHERE id = 2 RETURNING *;
+        UPDATE accounts SET balance + 10 WHERE id = 1 RETURNING *;
+        ROLLBACK;
+
+        List all the logs:
+            SELECT a.application_name,
+                    l.relation::regclass,
+                    l.transactionid,
+                    l.mode,
+                    l.locktype,
+                    l.GRANTED,
+                    a.usename,
+                    a.query,
+                    a.pid
+            FROM pg_stat_activity a
+            JOIN pg_locks l ON l.pid = a.pid
+            WHERE a.application_name = "psql"
+            ORDER BY a.pid;
+        
+        Deadlock occurs because these 2 concurrent transactions both need to wait for the other.
+    
+    Check the updated TestTransferTxDeadLock in store_test.go
+    To fix,
+        The reason deadlock occurs, is because of the different order in which 2 concurrent transactions update the account's balance. Where transaction 1 update account 1 from account 2 while the other transaction update account 2 before account 1.
+        To avoid it - make both transactions update the accounts balance in the same order. 
+        i.e.,
+            Txt 1: transfer $10 from account 1 to account 2
+            BEGIN;
+            UPDATE accounts SET balance - 10 WHERE id = 1 RETURNING *;
+            UPDATE accounts SET balance + 10 WHERE id = 2 RETURNING *;
+            ROLLBACK;
+            Txt 2: transfer $10 from account 2 to account 1
+            BEGIN;
+            UPDATE accounts SET balance + 10 WHERE id = 1 RETURNING *;
+            UPDATE accounts SET balance - 10 WHERE id = 2 RETURNING *;
+            ROLLBACK;
+        Avoid deadlock by making sure that our application always acquire locks in a consistent order. Change the code so that it always updates the account with smaller ID first.
