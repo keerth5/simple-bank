@@ -11,9 +11,11 @@ End-to-end process and steps used to create and run this project
         [pk] - primary key
         bigint - integer
         [ref : > A.id] - referencing to the table A
+
 ### Setup Development environment
     WSL2, Go, VsCode, Docker, Make, SQLC
     Follow the internet for Linux setup for each
+
 ### Use Docker + Postgres + TablePlus to create DB schema
     Docker commands:
         1. docker ps - List all running containers
@@ -551,3 +553,65 @@ Compare MySQL Vs Postgres
 | 4 isolation levels | 3 isolation levels |
 | Locking mechanism | Dependencies Detenction |
 | Default Repeatable Read | Read committed |
+
+### Setup Github actions for Golang + Postgres
+    Continuous Integration or CI - To ensure the high quality of the shared code and reduce potential errors each integration is verified by an automated build and test process.
+
+    Github actions - Service offered by Github. Like Jenkins, Travis or CircleCI.
+        To usee it we should define a workflow.
+    
+    Workflow - An automated procedure that is made up of one or more jobs. 
+        It can be triggered by 3 ways.
+        1. Event - That happens on the Github repository
+        2. Trigger - Setting a repeatitive schedule 
+        3. Manual - Click run workflow button in UI.
+
+    To create workflow,
+        1. Add .yml in /.github/workflows
+        Example: ci.yml
+            # name of the workflow
+            name: build-and-test
+            on:
+                push:
+                    branches: [master]
+                    # will run workflow every 15 mins
+                    schedule: 
+                     -cron: '*/15****'
+            jobs:
+                build:
+                    runs-on: ubuntu-latest
+        2. Inorder to run the jobs, we must specify a runner for each of them.
+            Runner - A server that listens for available jobs. It will run only on job at a time.
+           We can use Github hosted runner directly or specify our own self-hosted runner.
+           Runners will run the jobs and reports the progress, logs, and result to GitHub.
+        Example:
+            jobs:
+                build:  
+                    # Github's hosted runner
+                    runs-on: ubuntu-latest
+        3. Job - A set of steps that'll be executed on the same runner. 
+            Normally all jobs in the workflow run in parallel.
+            Dependent Jobs runs serially.
+        Example: There are 2 jobs here
+            jobs:
+                build:
+                    runs-on: ubuntu-latest
+                    steps:
+                    - name: Check out code
+                      uses: actions/checkout@v2
+                    - name: Build server
+                      run:  ./build_server.sh
+                tests:
+                    needs: build
+                    runs-on: ubuntu-latest
+                    steps:
+                    - run: ./test_server.sh     
+            4. Steps - Individual tasks that run serially, one after another within a job. 
+                Can contain one or multiple actions. 
+            5. Action - Standalone command
+                Run serially within a step
+                Can be reused
+           
+
+![Overall CI workflow](image.png)
+    
