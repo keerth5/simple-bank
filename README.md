@@ -16,11 +16,7 @@ End-to-end process and steps used to create and run this project
     Follow the internet for Linux setup for each
 ### Use Docker + Postgres + TablePlus to create DB schema
     Docker commands:
-        1. 
-        ```
-        //List all running containers
-        docker ps
-        ```
+        1. docker ps - List all running containers
         2. docker ps -a - List all containers
         3. docker images - List all available images (hub.docker.com)
         4. docker pull postgres:12-alpine
@@ -426,30 +422,132 @@ End-to-end process and steps used to create and run this project
             4. Serializable:
                 Can achieve same result as if they are executed sequentially in some order, one after another without overlapping. There exists atleast one way to order these concurrent transactions, so that if we run them one by one the final result will be the same. 
 
-Isolation levels in MySQL:
+#### Isolation levels in MySQL:
 To find the connection between isolation levels and read phenomena, the following are some transactions with different levels of isolation in MySQL and Postgres.
 
     1. Setup MSQL and connect to it using docker exec
     2. To get the isolation level of the current session,
-        ```
         select @@transaction_isolation;
-        ```
         By default, it is Repeatable-Read, applied to this specific MySQL console session.
     3. To get Global isolation level, which is applied to all sessions when they first started,
-        ```
         select @@global.transaction_isolation;
-        ```
         By default, it is also Repeatable-Read
     4. To change the isolation level of current session,
-        ```
         set session transaction isolation level read uncommitted;
-        ```
+    5. To demonstrate the read phenomena, start 2 sessions in parallel with both at read uncommitted isolation levels.
+    6. To start transaction in MySQL,
+        start transaction; (or) begin;
+    7. If we run update query in one session (eg: update accounts set balance = balance - 10 where id = 1;), and do select query in both the sessions, we would see the balance to be updated in both the sessions even before committing the transaction. This should not be the case. We should be able see the updated balance in the session one. Only after running commit; it should be reflected in the session two. This phenomena is called **dirty read**. Happens because we are using **read uncommitted**
+    8. Read committed:
+        set session transaction isolation level read committed;
+        This prevents dirty read phenomenon. But not Phantom read phenomena, meaning, after committing the transaction in one session, the same select statement would give different results in session two, with the updated results. It allows non-repeatable reads and phantom-read.
+    9. Repeatable read: 
+        set session transaction isolation level repeatable read;
+        Ensures all read queries are repeatable. It always returns the same result, even if there are changes made by other committed transactions. Note: this is only on read queries. 
+        For example:
+            Txt 1 - select current balance --> gives 80
+                    update balance - 10 where id = 1;
+                    select current balance --> gives 70
+                    commit;
+            Txt 2 - select current balance --> gives 80
+                    select current balance after the commit in Txt 1--> still gives 80
+                    update balance - 10 where id = 1;
+                    select current balance --> gives 60
+            This won't make sense in Txt 2's pov as it doesn't know what goes on in other txts. MySQL allows the update in the Txt 2 but Postgres will throw an error during concurrent updates in repeatable read isolation levels.
+    10. Serializable:
+        set session transaction isolation level serializable;
+        Example 1:
+            Txt 1 - select * from accounts
+            Txt 2 - select * from accounts
+            Txt 1 - update balance - 10 where id = 1;
+                    This update query will be blocked. Because the selection query in transaction 2 is blocking this update query in transaction 1. 
+        MySQL implicitly converts all plain SELECT query to SELECT FOR SHARE. And a transaction that holds SELECT FOR SHARE only allows READ the rows, not UPDATE or DELETE them.
+        This lock has a timeout duration. If the secound transaction doesn't commit or rollback to release the lock within that duration, we will see a lock wait timeout exceeded error. So make to use transaction retry strategy.
+        Example 2:
+            Txt 1 - select * from accounts where id = 1;
+            Txt 2 - select * from accounts where id = 1;
+            Txt 1 - update balance - 10 where id = 1;
+                    update successfull
+            Txt 2 - update balance - 10 where id = 1;
+                    Deadlock found. Because Txt2 also needs to wait for a lock from Txt1's select query. Need to take care of possible deadlock.
 
-
-        
 | | Read Uncommitted | Read Committed | Repeatable Read | Serializable |
 | --- | --- | --- | --- | --- |
-| **Read Dirty** | Row 1, Col 2 | Row 1, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
-| **Non-Repeatable Read** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
-| **Phantom Read** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
-| **Serialization Anamoly** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
+| **Read Dirty** | Y | N | N | N |
+| **Non-Repeatable Read** | Y | Y | N | N |
+| **Phantom Read** | Y | Y | N | N |
+| **Serialization Anamoly** | Y | Y | Y | N |
+
+#### Isolation levels in Postgres:
+    1. Connect to postgres using docker exec in two different sessions.
+    2. To get the isolation level of the current session,
+        show transaction isolation level;
+        By default, it is Read Committed (One level lower than the default value in MySQL).
+    3. To get Global isolation level, which is applied to all sessions when they first started,
+        select @@global.transaction_isolation;
+        By default, it is also Repeatable-Read
+    4. To change the isolation level of current session, we can set it before transaction in MySQL, but only within the transaction in Postgres and effective on that only specific transaction.
+        BEGIN;
+        set transaction isolation level read uncommitted;
+    5. Read uncommitted in Postgres behaves exactly the same as Read committed. So in PostGres, there's truly only 3 types of transaction isolations.
+    6. Read committed:
+        begin;
+        set transaction isolation level read committed;
+        Same as MySQL, this prevents dirty read phenomenon. But not Phantom read phenomena, meaning, after committing the transaction in one session, the same select statement would give different results in session two, with the updated results. It allows non-repeatable reads and phantom-read
+    7. Repeatable read: 
+        begin;
+        set transaction isolation level repeatable read;
+        Ensures all read queries are repeatable. It always returns the same result, even if there are changes made by other committed transactions. Note: this is only on read queries. 
+        For example:
+            Txt 1 - select current balance --> gives 80
+                    update balance - 10 where id = 1;
+                    select current balance --> gives 70
+                    commit;
+            Txt 2 - select current balance --> gives 80
+                    select current balance after the commit in Txt 1--> still gives 80, Phantom read is prevented. 
+                    update balance - 10 where id = 1;
+                    Error - could not serialize access due to concurrent update
+    8. How serialization anomaly occurs?
+            Txt 1 - begin;
+                    set transaction isolation level repeatable read;
+            Txt 2 - begin;
+                    set transaction isolation level repeatable read;
+            Txt 1 - select * from accounts;
+                    select sum(balance) from accounts;
+                    insert into accounts(owner, balance, currency) values ('sum', 270, 'USD');
+            If we want to do the same insert into in Txt 2, the select query there will not show us the newly inserted values in Txt 1, therefore,
+            Txt 2 - select * from accounts;
+                    select sum(balance) from accounts;
+                    Will give value without adding the newly inserted number.
+                    insert into accounts(owner, balance, currency) values ('sum', 270, 'USD');
+                    commit;
+            Txt 1 - commit;
+            Txt 2 - select * from accounts;
+                    Gives record of ('sum', 270, 'USD') twice. This is serialization anomaly. We should have one record of 270 and another with 540.
+    10. Serializable:
+        set transaction isolation level serializable;
+        Example 1:
+            Txt 1 - select * from accounts
+                    select sum(balance) from accounts;
+                    insert into accounts(owner, balance, currency) values ('sum', 270, 'USD');
+            Txt 2 - select * from accounts
+                    select sum(balance) from accounts;
+                    insert into accounts(owner, balance, currency) values ('sum', 270, 'USD');
+            Txt 1 - commit;
+                    commit successfull
+            Txt 2 - commit;
+                    could not serialize due to read/write dependencies among transactions. Transaction might succeed if retried. 
+
+| | Read Uncommitted | Read Committed | Repeatable Read | Serializable |
+| --- | --- | --- | --- | --- |
+| **Read Dirty** | N | N | N | N |
+| **Non-Repeatable Read** | Y | Y | N | N |
+| **Phantom Read** | Y | Y | N | N |
+| **Serialization Anamoly** | Y | Y | Y | N |
+
+Compare MySQL Vs Postgres
+| MySQL | PostGres |
+| --- | --- |
+| 4 isolation levels | 3 isolation levels |
+| Locking mechanism | Dependencies Detenction |
+| Default Repeatable Read | Read committed |
