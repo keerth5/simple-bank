@@ -16,7 +16,11 @@ End-to-end process and steps used to create and run this project
     Follow the internet for Linux setup for each
 ### Use Docker + Postgres + TablePlus to create DB schema
     Docker commands:
-        1. docker ps - List all running containers
+        1. 
+        ```
+        //List all running containers
+        docker ps
+        ```
         2. docker ps -a - List all containers
         3. docker images - List all available images (hub.docker.com)
         4. docker pull postgres:12-alpine
@@ -422,7 +426,26 @@ End-to-end process and steps used to create and run this project
             4. Serializable:
                 Can achieve same result as if they are executed sequentially in some order, one after another without overlapping. There exists atleast one way to order these concurrent transactions, so that if we run them one by one the final result will be the same. 
 
-    Isolation levels in MySQL:
+Isolation levels in MySQL:
+To find the connection between isolation levels and read phenomena, the following are some transactions with different levels of isolation in MySQL and Postgres.
+
+    1. Setup MSQL and connect to it using docker exec
+    2. To get the isolation level of the current session,
+        ```
+        select @@transaction_isolation;
+        ```
+        By default, it is Repeatable-Read, applied to this specific MySQL console session.
+    3. To get Global isolation level, which is applied to all sessions when they first started,
+        ```
+        select @@global.transaction_isolation;
+        ```
+        By default, it is also Repeatable-Read
+    4. To change the isolation level of current session,
+        ```
+        set session transaction isolation level read uncommitted;
+        ```
+
+
         
 | | Read Uncommitted | Read Committed | Repeatable Read | Serializable |
 | --- | --- | --- | --- | --- |
