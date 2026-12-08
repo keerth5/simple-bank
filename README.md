@@ -424,10 +424,9 @@ End-to-end process and steps used to create and run this project
 
     Isolation levels in MySQL:
         
-    | | Read Uncommitted | Read Committed | Repeatable Read | Serializable |
-    | --- | --- | --- | --- | --- |
-    | **Read Dirty** | Row 1, Col 2 | Row 1, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
-    | **Non-Repeatable Read** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
-    | **Phantom Read** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
-    | **Serialization Anamoly** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
-
+| | Read Uncommitted | Read Committed | Repeatable Read | Serializable |
+| --- | --- | --- | --- | --- |
+| **Read Dirty** | Row 1, Col 2 | Row 1, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
+| **Non-Repeatable Read** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
+| **Phantom Read** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
+| **Serialization Anamoly** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
