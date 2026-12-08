@@ -340,6 +340,7 @@ End-to-end process and steps used to create and run this project
 
 
 ### How to avoid deadlock in DB transactions?
+
     Locking & handling deadlock - Order matters!
     Apart from the previous deadlock scenario, it can also happen in multiple stages. 
     For example, in the TransferTx method, there's a potential deadlock scenario where we are updating the balance of the from account and the to account and we know that they both require an exclusive lock to perform the operation. 
@@ -393,3 +394,40 @@ End-to-end process and steps used to create and run this project
         Avoid deadlock by making sure that our application always acquire locks in a consistent order. Change the code so that it always updates the account with smaller ID first.
 
         Refer commit : Avoid Deadlock in DB transaction
+
+### Transaction isolation levels & deep phenomena
+
+    Isolation is one of the four properties of ACID
+    At it's highest level, a perfect isolation ensures that all concurrent transactions will not affect each other. There are several ways a transaction can be interferred by other transactions that run simultaneously with it. This interference will cause something called "read phenomenon".
+
+    Read Phenomena: Occurs if a database is running at a low level of isolation.
+        1. Dirty Read
+            A transaction reads data written by other concurrent uncommitted transaction.
+        2. Non-Repeatable Read
+            A transaction reads the same row twice and sees different value because it has been modified by other committed transaction.
+        3. Phantom Read
+            A transaction re-executes a query to find rows that satisfy a condition and sees a different set of rows, due to changes by other committed transaction.
+        4. Serialization Anomaly
+            The result of a group of concurrent committed transactions is impossible to achieve if we try to run them sequentially in any order without overlapping.
+    
+    4 Standard Isolation levels:
+        American National Standards Institute - ANSI
+        (Low to high)
+            1. Read Uncommitted:
+                Transaction in this level can see data writted by other uncommitted transactions. Thus allowing dirty read phenomenon to happen. 
+            2. Read Committed:
+                Transactions can only see data that has been committed by other transactions. Because of this dirty read is no longer possible.
+            3. Repeatable Read:
+                Ensures that the same select query will always return the same result, no matter how many times it is executed. Even if some other concurrent transactions have committed new changes that satisfy the query. 
+            4. Serializable:
+                Can achieve same result as if they are executed sequentially in some order, one after another without overlapping. There exists atleast one way to order these concurrent transactions, so that if we run them one by one the final result will be the same. 
+
+    Isolation levels in MySQL:
+        
+    | | Read Uncommitted | Read Committed | Repeatable Read | Serializable |
+    | --- | --- | --- | --- | --- |
+    | **Read Dirty** | Row 1, Col 2 | Row 1, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
+    | **Non-Repeatable Read** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
+    | **Phantom Read** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
+    | **Serialization Anamoly** | Row 2, Col 2 | Row 2, Col 3 | Row 1, Col 2 | Row 1, Col 3 |
+
